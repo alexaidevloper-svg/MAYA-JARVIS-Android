@@ -8,6 +8,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -21,11 +24,19 @@ class MainActivity : Activity() {
     private val requestAudio = 4101
     private val requestOverlay = 4102
     private var startAfterPermission = false
+    private var nativeTts: TextToSpeech? = null
+    private var nativeTtsReady = false
 
     inner class AndroidBridge {
         @JavascriptInterface fun startListening() { runOnUiThread { beginVoiceService() } }
         @JavascriptInterface fun stopListening() { runOnUiThread { stopService(Intent(this@MainActivity, VoiceCommandService::class.java)) } }
         @JavascriptInterface fun openOverlaySettings() { runOnUiThread { requestOverlayPermission() } }
+        @JavascriptInterface fun speakNative(text: String, rate: Float, pitch: Float, id: String) {
+            runOnUiThread { speakNativeText(text, rate, pitch, id) }
+        }
+        @JavascriptInterface fun stopNativeSpeech() {
+            runOnUiThread { nativeTts?.stop() }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,12 +51,47 @@ class MainActivity : Activity() {
         web.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
         setContentView(web)
         web.loadUrl("file:///android_asset/index.html")
+        nativeTts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val tts = nativeTts ?: return@TextToSpeech
+                val result = tts.setLanguage(Locale("hi", "IN"))
+                if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts.setLanguage(Locale.US)
+                }
+                nativeTtsReady = true
+            }
+        }
+        nativeTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) {}
+            override fun onDone(id: String?) { notifyTtsDone(id, true) }
+            override fun onError(id: String?) { notifyTtsDone(id, false) }
+        })
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4103)
         } else if (!Settings.canDrawOverlays(this)) {
             // Floating Maya is optional and requires explicit Android overlay access.
             web.postDelayed({ requestOverlayPermission() }, 900)
         } else startOverlay()
+    }
+
+    private fun speakNativeText(text: String, rate: Float, pitch: Float, id: String) {
+        if (!nativeTtsReady || nativeTts == null) {
+            notifyTtsDone(id, false)
+            return
+        }
+        nativeTts?.setSpeechRate(rate.coerceIn(0.75f, 1.3f))
+        nativeTts?.setPitch(pitch.coerceIn(0.75f, 1.35f))
+        nativeTts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+    }
+
+    private fun notifyTtsDone(id: String?, success: Boolean) {
+        if (id == null) return
+        val safe = org.json.JSONObject.quote(id)
+        runOnUiThread {
+            if (::web.isInitialized) {
+                web.evaluateJavascript("window.onNativeTtsDone && window.onNativeTtsDone($safe, $success);", null)
+            }
+        }
     }
 
     private fun requestOverlayPermission() {
@@ -89,7 +135,7 @@ class MainActivity : Activity() {
     }
 
     override fun onResume() { super.onResume(); if (::web.isInitialized) startOverlay() }
-    override fun onDestroy() { if (::web.isInitialized) web.destroy(); super.onDestroy() }
+    override fun onDestroy() { nativeTts?.stop(); nativeTts?.shutdown(); nativeTts = null; if (::web.isInitialized) web.destroy(); super.onDestroy() }
 
     companion object {
         @Volatile var active: MainActivity? = null

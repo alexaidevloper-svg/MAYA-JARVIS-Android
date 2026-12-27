@@ -2467,6 +2467,30 @@
     }
 
     async function speakWithBrowserTTS(spokenText, mySession) {
+      if (window.AndroidBridge && typeof window.AndroidBridge.speakNative === "function") {
+        const id = "maya-" + Date.now();
+        const nativeOk = await new Promise((resolve) => {
+          let finished = false;
+          let timer;
+          const previous = window.onNativeTtsDone;
+          const finish = (ok) => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            window.onNativeTtsDone = previous;
+            resolve(ok);
+          };
+          window.onNativeTtsDone = (doneId, ok) => {
+            if (doneId === id) finish(ok === true);
+            else if (previous) previous(doneId, ok);
+          };
+          timer = setTimeout(() => finish(false), Math.min(60000, Math.max(12000, spokenText.length * 350)));
+          try {
+            window.AndroidBridge.speakNative(spokenText, Number(config.voiceRate) || 1.0, Number(config.voicePitch) || 1.0, id);
+          } catch (e) { finish(false); }
+        });
+        if (nativeOk) return;
+      }
       if (!("speechSynthesis" in window)) return;
       const sentences = splitSentences(spokenText);
       const voice = pickBestVoice();
