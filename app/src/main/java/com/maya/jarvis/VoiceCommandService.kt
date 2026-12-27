@@ -22,6 +22,14 @@ class VoiceCommandService : Service(), RecognitionListener {
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
     private var restarting = false
+    private val restartHandler = android.os.Handler(mainLooper)
+    private val restartTask = Runnable {
+        restarting = false
+        if (listening) {
+            try { recognizer?.cancel() } catch (_: Exception) {}
+            startRecognition()
+        }
+    }
     private var wakeArmedUntil = 0L
     private var cpuWakeLock: PowerManager.WakeLock? = null
 
@@ -135,16 +143,16 @@ class VoiceCommandService : Service(), RecognitionListener {
         .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
 
     private fun scheduleRestart(delay: Long) {
-        if (!listening || restarting) return
+        if (!listening) return
+        restartHandler.removeCallbacks(restartTask)
         restarting = true
-        android.os.Handler(mainLooper).postDelayed({
-            restarting = false
-            if (listening) { try { recognizer?.cancel() } catch (_: Exception) {}; startRecognition() }
-        }, delay)
+        restartHandler.postDelayed(restartTask, delay)
     }
 
     private fun stopListeningNow() {
         listening = false
+        restartHandler.removeCallbacks(restartTask)
+        restarting = false
         try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
         try { if (cpuWakeLock?.isHeld == true) cpuWakeLock?.release() } catch (_: Exception) {}
