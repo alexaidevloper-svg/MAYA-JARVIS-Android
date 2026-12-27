@@ -114,8 +114,12 @@ class MainActivity : Activity() {
             return
         }
         val i = Intent(this, VoiceCommandService::class.java).setAction(VoiceCommandService.ACTION_START)
-        ContextCompat.startForegroundService(this, i)
-        Toast.makeText(this, "MAYA background listening started", Toast.LENGTH_SHORT).show()
+        try {
+            ContextCompat.startForegroundService(this, i)
+            Toast.makeText(this, "MAYA background listening started", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Voice start failed: ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
